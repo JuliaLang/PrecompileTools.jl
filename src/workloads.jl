@@ -47,6 +47,22 @@ function tag_newly_inferred_disable()
     return nothing
 end
 
+# Julia versions without support for profiling ignore the request.
+function profile_enable()
+    try
+        ccall(:jl_profile_workload_enable, Cvoid, ())
+    catch
+    end
+    return nothing
+end
+function profile_disable()
+    try
+        ccall(:jl_profile_workload_disable, Cvoid, ())
+    catch
+    end
+    return nothing
+end
+
 function print_timed(t0::UInt64, label::String)
     println(lpad(round(Int, (time_ns() - t0) / 1e6), 8), " ms  ", label)
 end
@@ -73,6 +89,7 @@ end
 
 """
     @compile_workload f(args...)
+    @compile_workload profile=true f(args...)
 
 `precompile` (and save in the `compile_workload` file) any method-calls that occur inside the expression. All calls (direct or indirect) inside a
 `@compile_workload` block will be cached.
@@ -98,12 +115,26 @@ end
 
         - direct calls to methods defined in Base or other packages OR
         - indirect runtime-dispatched calls to such methods.
+
+With `profile=true`, Julia also counts which branches and calls the workload takes, and uses the
+counts to optimize the package's precompiled code. See [Profiling a workload](@ref). Julia versions
+that don't support this ignore the option.
 """
 macro compile_workload(ex::Expr)
+    return compile_workload(__module__, ex, false)
+end
+
+macro compile_workload(option::Expr, ex::Expr)
+    Meta.isexpr(option, :(=), 2) && option.args[1] === :profile && option.args[2] isa Bool ||
+        throw(ArgumentError("invalid `@compile_workload` option `$option`, expected `profile=true` or `profile=false`"))
+    return compile_workload(__module__, ex, option.args[2])
+end
+
+function compile_workload(mod::Module, ex::Expr, profile::Bool)
     local iscompiling = :($PrecompileTools.is_generating_output() && $PrecompileTools.workload_enabled(@__MODULE__))
     # the workload runs in the process that expands it, so the variable can be read here
     if Base.get_bool_env("PRECOMPILETOOLS_TIMING", false)
-        ex = :(@time $(string(__module__, " @compile_workload")) $(esc(time_statements(ex))))
+        ex = :(@time $(string(mod, " @compile_workload")) $(esc(time_statements(ex))))
     else
         ex = esc(ex)
     end
@@ -115,9 +146,11 @@ macro compile_workload(ex::Expr)
     end
     ex = quote
         $PrecompileTools.tag_newly_inferred_enable()
+        $(profile ? :($PrecompileTools.profile_enable()) : nothing)
         try
             $ex
         finally
+            $(profile ? :($PrecompileTools.profile_disable()) : nothing)
             $PrecompileTools.tag_newly_inferred_disable()
         end
     end
