@@ -88,6 +88,30 @@ and omission of intended calls from inside the `@compile_workload` block (diagno
     You can use `@snoop_inference` to check for any (re)inference when you use the code in your package.
     To fix any specific problems, you can combine `@compile_workload` with manual `precompile` directives.
 
+## Profiling a workload
+
+Julia can use a workload to make the package's precompiled code faster, not only quicker to start. With
+
+```julia
+@compile_workload profile=true begin
+    # typical calls, with realistic inputs
+end
+```
+
+Julia counts which branches and calls the workload takes, and optimizes the precompiled code for them.
+This needs a Julia version that supports it; other versions ignore the option.
+
+This helps code that has many branches and small functions, such as parsers, formatters and interpreters.
+It rarely helps numerical code, or code that is mostly compiled for types from other packages.
+It also makes precompilation slower and the cache file larger, so measure your package with and without it.
+
+- **Use representative inputs.** Calling each method once is enough to precompile it, but not to show
+  which branches are common. The workload doesn't need to run for long.
+- **Only your package's own cache file is affected.** If most of the time is spent in a dependency, that
+  package needs the profiled workload.
+- **Run the profiled workload first.** Only code compiled inside the block is counted, so methods that were
+  already compiled, for example by `@setup_workload` or an earlier `@compile_workload`, are not profiled.
+
 ## Tutorial: local "Startup" packages
 
 Users who want to precompile workloads that have not been precompiled by the packages they use can follow the recipe

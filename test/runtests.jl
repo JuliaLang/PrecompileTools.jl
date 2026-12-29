@@ -108,6 +108,22 @@ end
         @test occursin(r"\d+ ms  ", str)
         @test occursin("PC_E @compile_workload: ", str)
     end
+    # `profile=true` applies only inside the workload, and is ignored if Julia doesn't support it
+    is_profiling() = try
+        ccall(:jl_is_profiling_workload, Cint, ()) != 0
+    catch
+        missing
+    end
+    supported = !ismissing(is_profiling())
+    profiled = Any[]
+    redirect_stdout(devnull) do
+        @compile_workload profile=true push!(profiled, is_profiling())
+        @compile_workload profile=false push!(profiled, is_profiling())
+        @test_throws "failing workload" @compile_workload profile=true error("failing workload")
+    end
+    @test isequal(profiled, supported ? [true, false] : [missing, missing])
+    @test is_profiling() !== true
+    @test_throws "invalid `@compile_workload` option" @macroexpand @compile_workload profiled=true f()
     PrecompileTools.verbose[] = oldval
 
     using NotToplevel
